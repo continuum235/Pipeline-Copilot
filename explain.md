@@ -59,7 +59,7 @@ The FastAPI backend runs on port `8000`. It:
 2. reads the GitHub token from the server environment;
 3. requests recent workflow runs from GitHub;
 4. requests jobs for the latest run;
-5. classifies jobs into simple delivery stages; and
+5. classifies jobs into simple delivery stages;
 6. downloads and sanitizes a failed job log; and
 7. returns status, a fingerprint, and a suggestion to the frontend.
 
@@ -76,6 +76,10 @@ one. Do not put a token in React code, screenshots, Git commits, or issue text.
 The current MVP does not require a database. It fetches live workflow data from
 GitHub and returns it to the browser. A database can be added later for saved
 repositories, users, historical runs, or cached results.
+
+Docker Compose runs the API and frontend as separate services. Both container
+images define health checks, and the frontend waits for the API to become
+healthy before starting.
 
 ## 4. Request flow
 
@@ -167,10 +171,14 @@ service.
 ```env
 GITHUB_TOKEN=github_pat_your_read_only_token
 GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
+# Optional GitHub Enterprise or API proxy endpoint:
+# GITHUB_API_URL=https://api.github.com
 ```
 
 `GITHUB_REPOSITORY` is used when the frontend leaves the repository field
-blank. A repository passed in the URL is validated as `owner/name`.
+blank. A repository passed in the URL is validated as `owner/name` and takes
+precedence over the configured default. `GITHUB_API_URL` can point to a
+compatible GitHub API endpoint.
 
 ## 10. API contract
 
@@ -213,6 +221,12 @@ Returns the selected repository, latest run, jobs, and suggestion:
 }
 ```
 
+If no workflow runs exist, the response contains `run: null`, an empty jobs
+list, and a no-runs suggestion. For the newest run, the backend requests up to
+100 jobs and attempts to download the log for the first failed job. Log
+download errors are represented in the fingerprint message rather than
+failing the whole status response.
+
 ## 11. DevOps architecture
 
 ```mermaid
@@ -220,14 +234,16 @@ flowchart LR
     Commit[Push or pull request] --> Checks[Ruff and pytest]
     Checks --> Gate{Passed?}
     Gate -->|main only| Build[Build image]
-    Build --> Scan[Trivy scan]
+    Build --> Scan[Trivy scan for CRITICAL vulnerabilities]
     Scan --> Registry[GHCR]
     Registry --> Deploy[Optional Render deployment]
 ```
 
 The `lint-and-test` job runs for every push and pull request. The
 `build-and-push` job runs only for a successful push to `main` because it uses
-`needs: lint-and-test` and a branch condition.
+`needs: lint-and-test` and a branch condition. The image is tagged `latest`
+and `sha-<commit>`; the Trivy step scans the exact SHA tag and ignores
+unfixed vulnerabilities.
 
 ## 12. Interview explanation
 

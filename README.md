@@ -1,7 +1,7 @@
 # Pipeline Copilot
 # Pipeline Copilot
 
-![CI/CD](https://github.com/YOUR_USERNAME/YOUR_REPOSITORY/actions/workflows/ci-cd.yml/badge.svg)
+![CI/CD](https://github.com/continuum235/Task-tracker-api/actions/workflows/ci-cd.yml/badge.svg)
 
 Pipeline Copilot is a small, read-only dashboard for understanding GitHub
 Actions pipelines. Give it a GitHub repository and a read-only GitHub token.
@@ -96,9 +96,17 @@ Edit `.env`:
 ```env
 GITHUB_TOKEN=github_pat_your_read_only_token
 GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
+# Optional: override GitHub's API endpoint, for example for GitHub Enterprise.
+# GITHUB_API_URL=https://api.github.com
 ```
 
-Start the complete system:
+`GITHUB_REPOSITORY` is used when the repository field is left blank in the
+dashboard. A repository entered in the dashboard or passed to the API takes
+precedence. The token remains in the API container and is never sent to the
+browser.
+
+Start the complete system (the frontend waits for the API health check before
+starting):
 
 ```bash
 docker compose up --build
@@ -126,6 +134,13 @@ docker compose down
 The application is read-only and does not require a database to inspect
 GitHub Actions.
 
+To verify the containers after starting them:
+
+```bash
+docker compose ps
+curl --fail http://localhost:8000/health
+```
+
 ## Development commands
 
 Backend setup:
@@ -147,7 +162,12 @@ npm run dev
 ```
 
 The Vite development server uses `http://localhost:8000` as its API by
-default. Set `VITE_API_URL` when the API runs elsewhere.
+default. Set `VITE_API_URL` before building or running the frontend when the
+API runs elsewhere:
+
+```bash
+VITE_API_URL=http://localhost:9000 npm run dev
+```
 
 Useful Make targets:
 
@@ -181,7 +201,8 @@ The workflow is defined in `.github/workflows/ci-cd.yml`.
 - Only a successful push to `main` builds and pushes the Docker image.
 - GHCR receives `latest` and commit-SHA tags.
 - Trivy scans the pushed image and fails on critical vulnerabilities.
-- The image name is normalized to lowercase before pushing and scanning.
+- The image name is normalized to lowercase before pushing and scanning, and
+  the scan targets the exact `sha-<commit>` image tag.
 
 ## Current suggestion engine
 
@@ -230,6 +251,9 @@ Check the repository spelling and use the exact `owner/repository` format.
 
 Confirm that both containers are running and that the API is available at
 `http://localhost:8000/health`.
+
+For frontend-only development, check `VITE_API_URL` and ensure the API allows
+the frontend origin (`http://localhost:5173`).
 
 ## Learning outcomes
 

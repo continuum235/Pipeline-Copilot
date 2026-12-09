@@ -23,6 +23,7 @@ docker compose version
 
 Create a fine-grained GitHub token with read-only access to repository metadata
 and Actions. Add it to `.env`; never commit it or paste it into the frontend.
+Add read-only Contents access when private-repository access requires it.
 
 ```bash
 cp .env.example .env
@@ -33,7 +34,12 @@ Edit `.env`:
 ```env
 GITHUB_TOKEN=github_pat_your_read_only_token
 GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
+# Optional GitHub Enterprise or API proxy endpoint:
+# GITHUB_API_URL=https://api.github.com
 ```
+
+The repository value is the server default. A repository entered in the UI or
+passed as the `repository` query parameter overrides it.
 
 If a token is exposed, revoke it immediately and create a replacement.
 
@@ -59,6 +65,9 @@ The services are:
 | API | `http://localhost:8000` | Backend service |
 | Swagger | `http://localhost:8000/docs` | API documentation |
 
+Both images include Docker health checks. The frontend service waits for the
+API service to report healthy before it starts.
+
 ## 4. Verify the application
 
 Check the backend:
@@ -79,6 +88,9 @@ Check both containers:
 docker compose ps
 ```
 
+The `api` and `frontend` services should show `Up` and, after their startup
+checks complete, `healthy`.
+
 Open `http://localhost:3000`, enter a repository in `owner/name` format, and
 select **Inspect pipeline**.
 
@@ -98,6 +110,17 @@ curl "http://localhost:8000/api/pipeline?repository=owner/name"
 
 Do not include the GitHub token in this command. The backend reads it from the
 container environment.
+
+To use the configured default repository instead, omit the query parameter:
+
+```bash
+curl --fail http://localhost:8000/api/pipeline
+```
+
+The endpoint reads the ten most recent workflow runs, inspects jobs for the
+newest run, and downloads a failed job log when available. A log download
+failure does not prevent the status response; the dashboard links to the full
+GitHub job log instead.
 
 ## 6. Verify the token safely
 
@@ -160,6 +183,12 @@ docker compose down
 No database volume is created by this MVP. The dashboard reads live data from
 GitHub each time it is refreshed.
 
+To stop and remove orphaned Compose services as well:
+
+```bash
+docker compose down --remove-orphans
+```
+
 ## 10. CI/CD pipeline
 
 Push changes to GitHub:
@@ -175,8 +204,9 @@ GitHub Actions then:
 1. runs Ruff and pytest on every push and pull request;
 2. builds the image only after checks pass on `main`;
 3. normalizes the GHCR image name to lowercase;
-4. pushes `latest` and `sha-<commit>` tags; and
-5. scans the exact SHA tag with Trivy.
+4. pushes `latest` and `sha-<commit>` tags to GHCR; and
+5. scans the exact `sha-<commit>` tag with Trivy, failing on unfixed critical
+   vulnerabilities.
 
 ## 11. Security checklist
 
