@@ -4,8 +4,8 @@
 
 A small, production-style Task Tracker API built to demonstrate a complete
 DevOps workflow. The application is written in Python with FastAPI, stores data
-in PostgreSQL, runs in Docker Compose locally, and publishes container images
-to GitHub Container Registry through GitHub Actions.
+in Neon hosted PostgreSQL, runs in Docker Compose locally, and publishes
+container images to GitHub Container Registry through GitHub Actions.
 
 ## Architecture
 
@@ -32,7 +32,7 @@ target after the image is available in GHCR.
 | Language | Python 3.12 |
 | API | FastAPI + Uvicorn |
 | ORM | SQLAlchemy |
-| Database | PostgreSQL 16 |
+| Database | Neon hosted PostgreSQL |
 | Testing | pytest + FastAPI TestClient |
 | Code quality | Ruff |
 | Containers | Docker + Docker Compose |
@@ -42,13 +42,17 @@ target after the image is available in GHCR.
 
 ## Run locally
 
-Copy the example environment file and change the password if this will be
-shared beyond local development:
+Create a Neon project and copy its pooled PostgreSQL connection string into
+`.env`:
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
+
+Replace the example `DATABASE_URL` with the connection string from Neon. Keep
+`sslmode=require` enabled. The API container connects to Neon over the
+internet; no local database container is started.
 
 The API is available at <http://localhost:8000> and interactive Swagger docs
 are available at <http://localhost:8000/docs>.
@@ -59,8 +63,8 @@ Stop the services with:
 docker compose down
 ```
 
-The named PostgreSQL volume remains after `down`. To also remove the database
-data, run `docker compose down -v`.
+`docker compose down` removes the local API container. Database data remains in
+Neon and is managed from the Neon dashboard.
 
 ## Development commands
 
@@ -118,8 +122,7 @@ The workflow is defined in `.github/workflows/ci-cd.yml`.
 ## What I learned
 
 - How to package a FastAPI service as a small, non-root Docker image.
-- How Compose healthchecks prevent the API from starting before PostgreSQL is
-  ready.
+- How an API container connects securely to a managed Neon PostgreSQL database.
 - How dependency overrides make API tests independent of external services.
 - How `needs:` creates a safe CI/CD promotion gate.
 - How image tags, layer caching, and vulnerability scanning fit into a
