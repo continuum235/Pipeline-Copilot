@@ -1,4 +1,4 @@
-# Task Tracker API
+# Pipeline Copilot
 
 ![CI/CD](https://github.com/YOUR_USERNAME/YOUR_REPOSITORY/actions/workflows/ci-cd.yml/badge.svg)
 
