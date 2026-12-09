@@ -1,89 +1,56 @@
 # Pipeline Copilot
-# Pipeline Copilot
 
 ![CI/CD](https://github.com/continuum235/Task-tracker-api/actions/workflows/ci-cd.yml/badge.svg)
 
-Pipeline Copilot is a small, read-only dashboard for understanding GitHub
-Actions pipelines. Give it a GitHub repository and a read-only GitHub token.
-It shows the latest workflow result, identifies build/test/deployment jobs, and
-suggests where to start debugging when a job fails.
+Pipeline Copilot is a read-only dashboard for understanding GitHub Actions
+pipelines. Enter a repository and it summarizes the newest workflow run,
+maps jobs to build, test, and deployment stages, and points to the first useful
+failure when a job fails.
 
-For failed jobs, it also creates a failure fingerprint: the first useful error
-line, likely category, failed job, and one focused next action.
+It never pushes code, reruns workflows, merges pull requests, changes
+repository settings, or deploys applications.
 
-It does not change repositories, rerun workflows, merge pull requests, or
-deploy applications.
+## What it shows
 
-## Problem it solves
-
-GitHub Actions shows detailed logs, but a student or developer may not know
-which log to open first when a pipeline fails. Pipeline Copilot provides a
-simple summary:
-
-```text
-Repository: owner/project
-Latest result: FAILURE
-
-Build       PASSED
-Tests       FAILED
-Deployment  NOT STARTED
-
-Suggested next step:
-Open the failed test job and reproduce the first failing test locally.
-```
+- Latest workflow name, branch, commit, status, and GitHub link
+- Build, test, and deployment stage status
+- Links to failed jobs and their full GitHub logs
+- A focused next-step suggestion
+- A sanitized failure fingerprint containing the first useful error line and
+  likely failure category
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    User[Developer] --> UI[React dashboard]
-    UI --> API[FastAPI backend]
-    API --> GitHub[GitHub Actions API]
-    GitHub --> API
+    User[Developer] --> Browser[React dashboard]
+    Browser --> API[FastAPI backend]
+    API --> GitHub[GitHub Actions REST API]
 ```
 
-The GitHub token stays in the backend container. The browser sends only a
-repository name such as `owner/repository`.
+The browser sends only a repository name. The GitHub token stays in the API
+container and is used for read-only requests.
 
-### Delivery architecture
+### Components
 
-```mermaid
-flowchart LR
-    Developer[Developer] --> GitHub[GitHub repository]
-    GitHub --> Actions[GitHub Actions]
-    Actions --> Checks[Ruff and pytest]
-    Checks --> Image[Build Docker image]
-    Image --> Scan[Trivy scan]
-    Scan --> GHCR[GHCR]
-```
+| Component | Technology | Local address |
+| --- | --- | --- |
+| Dashboard | React, Vite, Nginx | `http://localhost:3000` |
+| API | FastAPI, Uvicorn | `http://localhost:8000` |
+| API documentation | FastAPI Swagger | `http://localhost:8000/docs` |
 
-## Technology stack
+The application has no database. Each refresh reads live data from GitHub.
 
-| Area | Technology |
-| --- | --- |
-| Frontend | React + Vite |
-| Backend | FastAPI + Uvicorn |
-| GitHub integration | GitHub REST API |
-| Tests | pytest |
-| Quality | Ruff |
-| Containers | Docker + Docker Compose |
-| CI/CD | GitHub Actions |
-| Image registry | GitHub Container Registry |
-| Security scan | Trivy |
+## Quick start with Docker Compose
 
-## GitHub token setup
+### 1. Configure GitHub access
 
-Create a fine-grained GitHub token with the smallest read-only permissions
-needed to inspect the repository:
+Create a fine-grained GitHub token with the minimum read-only permissions
+needed for the repositories you want to inspect:
 
 - Repository metadata: read-only
 - Actions: read-only
 - Contents: read-only when required for private repository access
-
-Never paste a token into the frontend or commit it to Git. If a token is
-accidentally exposed, revoke it immediately and create a replacement.
-
-## Run locally
 
 Copy the example environment file:
 
@@ -95,35 +62,39 @@ Edit `.env`:
 
 ```env
 GITHUB_TOKEN=github_pat_your_read_only_token
-GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
-# Optional: override GitHub's API endpoint, for example for GitHub Enterprise.
+GITHUB_REPOSITORY=owner/repository
+# Optional GitHub Enterprise or API proxy endpoint:
 # GITHUB_API_URL=https://api.github.com
 ```
 
-`GITHUB_REPOSITORY` is used when the repository field is left blank in the
-dashboard. A repository entered in the dashboard or passed to the API takes
-precedence. The token remains in the API container and is never sent to the
-browser.
+`GITHUB_REPOSITORY` is used when the repository field is blank in the
+dashboard. A repository entered in the UI or passed to the API overrides it.
 
-Start the complete system (the frontend waits for the API health check before
-starting):
+Never commit `.env`, place the token in frontend code, or print the token in
+logs. If it is exposed, revoke it immediately and create a replacement.
+
+### 2. Start the application
 
 ```bash
 docker compose up --build
 ```
 
-Open the dashboard:
+The frontend waits for the API health check before starting. Open
+<http://localhost:3000>, enter a repository in `owner/repository` format, and
+select **Inspect pipeline**.
 
-```text
-http://localhost:3000
+Run in the background:
+
+```bash
+docker compose up --build --detach
 ```
 
-The API and Swagger documentation are available at:
+Verify the services:
 
-- <http://localhost:8000/health>
-- <http://localhost:8000/docs>
-
-Enter a repository as `owner/repository`, then select **Inspect pipeline**.
+```bash
+docker compose ps
+curl --fail http://localhost:8000/health
+```
 
 Stop the application:
 
@@ -131,19 +102,74 @@ Stop the application:
 docker compose down
 ```
 
-The application is read-only and does not require a database to inspect
-GitHub Actions.
+## Configuration
 
-To verify the containers after starting them:
+| Variable | Required | Description |
+| --- | --- | --- |
+| `GITHUB_TOKEN` | Yes | Server-side fine-grained GitHub token |
+| `GITHUB_REPOSITORY` | Recommended | Default repository in `owner/name` format |
+| `GITHUB_API_URL` | No | GitHub-compatible API endpoint; defaults to `https://api.github.com` |
+| `VITE_API_URL` | No | Frontend API URL; defaults to `http://localhost:8000` during frontend development |
+
+For frontend-only development, set `VITE_API_URL` before starting Vite:
 
 ```bash
-docker compose ps
-curl --fail http://localhost:8000/health
+VITE_API_URL=http://localhost:8000 npm run dev
 ```
 
-## Development commands
+## API
 
-Backend setup:
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/health` | Returns `{"status":"ok"}` |
+| `GET` | `/api/pipeline` | Inspects the configured default repository |
+| `GET` | `/api/pipeline?repository=owner/name` | Inspects the selected repository |
+| `GET` | `/docs` | Opens Swagger API documentation |
+
+The pipeline endpoint reads up to ten recent workflow runs, inspects the jobs
+from the newest run, and attempts to download the first failed job log. If no
+runs exist, it returns an empty result with a no-runs suggestion. If a log
+cannot be downloaded, the status response still returns and links to the full
+GitHub job log.
+
+Example:
+
+```bash
+curl --fail \
+  'http://localhost:8000/api/pipeline?repository=owner/repository'
+```
+
+Do not include the GitHub token in the command. The API reads it from the
+server environment.
+
+## How suggestions work
+
+The first version uses explainable rules instead of sending private logs to an
+external AI service.
+
+Jobs are classified from their names:
+
+| Job name contains | Stage |
+| --- | --- |
+| `test`, `lint`, `quality`, `check` | Test |
+| `build`, `image`, `scan`, `package` | Build |
+| `deploy`, `release`, `publish`, `production` | Deployment |
+| Anything else | Other |
+
+For a failed job, the backend removes terminal formatting, redacts common
+secrets and connection strings, finds the first meaningful error line, and
+returns a focused suggestion. The rules are deliberately simple, predictable,
+and safe to inspect.
+
+## Local development
+
+Requirements:
+
+- Python 3.12
+- Node.js and npm for frontend development
+- Docker Compose v2 for container development
+
+Backend checks:
 
 ```bash
 python3.12 -m venv .venv
@@ -153,85 +179,49 @@ make lint
 make test
 ```
 
-Frontend-only setup:
+Frontend checks:
 
 ```bash
 make frontend-install
+make frontend-build
 cd frontend
 npm run dev
 ```
 
-The Vite development server uses `http://localhost:8000` as its API by
-default. Set `VITE_API_URL` before building or running the frontend when the
-API runs elsewhere:
-
-```bash
-VITE_API_URL=http://localhost:9000 npm run dev
-```
-
-Useful Make targets:
+Useful targets:
 
 ```bash
 make lint
 make test
 make build
-make frontend-build
 make up
 make down
 ```
 
-## API endpoints
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/health` | Check backend health |
-| `GET` | `/api/pipeline` | Inspect the configured repository |
-| `GET` | `/api/pipeline?repository=owner/name` | Inspect a selected repository |
-| `GET` | `/docs` | Open Swagger API documentation |
-
-The pipeline endpoint returns the latest workflow run, its jobs, detected
-stages, one suggested next step, and a sanitized failure fingerprint when a job
-fails.
-
-## CI/CD workflow
+## CI/CD
 
 The workflow is defined in `.github/workflows/ci-cd.yml`.
 
-- Every push and pull request runs Ruff and pytest.
-- Only a successful push to `main` builds and pushes the Docker image.
-- GHCR receives `latest` and commit-SHA tags.
-- Trivy scans the pushed image and fails on critical vulnerabilities.
-- The image name is normalized to lowercase before pushing and scanning, and
-  the scan targets the exact `sha-<commit>` image tag.
-
-## Current suggestion engine
-
-The first version uses simple, explainable rules rather than sending private
-logs to an external AI service. It downloads the failed job log, removes common
-secrets, finds the first meaningful error line, and classifies it. Jobs are
-classified using their names:
-
-- `test`, `lint`, or `check` becomes the test stage;
-- `build`, `image`, or `scan` becomes the build stage; and
-- `deploy`, `release`, or `production` becomes the deployment stage.
-
-The dashboard then gives a focused debugging suggestion. An LLM can be added
-later to summarize selected logs, but that should be opt-in and carefully
-protected against secret leakage.
+1. Every push and pull request runs Ruff and pytest.
+2. A successful push to `main` builds the backend Docker image.
+3. The image name is normalized to lowercase and pushed to GHCR.
+4. GHCR receives `latest` and `sha-<commit>` tags.
+5. Trivy scans the exact SHA tag for critical vulnerabilities and ignores
+   unfixed findings.
 
 ## Troubleshooting
 
 ### `GITHUB_TOKEN is not configured on the server`
 
-Make sure the token is in `.env`, not only `.env.example`, then recreate the
-container:
+Confirm that `.env` exists beside `docker-compose.yml`, then recreate the
+containers:
 
 ```bash
 docker compose down --remove-orphans
 docker compose up --build --force-recreate
 ```
 
-Check safely without printing the secret:
+Check only whether the variable exists; do not print its value:
 
 ```bash
 docker compose exec api sh -lc \
@@ -240,26 +230,34 @@ docker compose exec api sh -lc \
 
 ### GitHub returns 401 or 403
 
-Check that the token is active, has read-only Actions access, and can access
-the selected repository.
+Check that the token is active, fine-grained, read-only, and authorized for
+the selected repository and Actions data.
 
 ### GitHub returns 404
 
-Check the repository spelling and use the exact `owner/repository` format.
+Check the spelling and use the exact `owner/repository` format. A private
+repository may also appear unavailable when the token lacks access.
 
-### Frontend cannot reach the API
+### The frontend cannot reach the API
 
-Confirm that both containers are running and that the API is available at
-`http://localhost:8000/health`.
+Confirm both containers are running and check:
 
-For frontend-only development, check `VITE_API_URL` and ensure the API allows
-the frontend origin (`http://localhost:5173`).
+```bash
+curl --fail http://localhost:8000/health
+```
 
-## Learning outcomes
+For frontend-only development, verify `VITE_API_URL` and the API's allowed
+frontend origin.
 
-- Built a React dashboard that consumes a FastAPI service.
-- Used a server-side, read-only GitHub token safely.
-- Converted GitHub Actions data into simple delivery stages.
-- Added explainable suggestions for build, test, and deployment failures.
-- Containerized the frontend and backend separately.
-- Automated linting, tests, image publishing, and vulnerability scanning.
+## Security boundaries
+
+- The dashboard is read-only.
+- The GitHub token is server-side only.
+- Failure logs are sanitized before a fingerprint is returned.
+- No repository changes are made by the application.
+- No private logs are sent to an external AI provider in this version.
+
+## Project documentation
+
+- [Runbook](runbook.md): startup, verification, operations, and incident checks
+- [Technical explanation](explain.md): architecture, request flow, and design rationale
