@@ -1,222 +1,248 @@
-# Task Tracker DevOps Project Explained
+# Pipeline Copilot Explained
 
-## Problem statement
+## 1. The problem
 
-People often need a simple way to record tasks, mark them as complete, and
-update or delete them. The goal of this project is to build a small Task
-Tracker API and deliver it using a reliable DevOps process.
+GitHub Actions can run many jobs, but its logs can be difficult to understand
+when something fails. A developer may ask:
 
-The project should:
+- Did the build fail?
+- Did the tests fail?
+- Did deployment fail?
+- Which job should I open first?
+- What should I try next?
 
-- provide an API for creating and managing tasks;
-- store tasks safely in Neon hosted PostgreSQL;
-- run consistently on different computers using Docker;
-- automatically test every code change; and
-- build, scan, and publish a container image when code reaches `main`.
+Pipeline Copilot gives a short, read-only answer to those questions. It reads
+workflow information from GitHub and turns it into a simple dashboard.
 
-In simple terms, this project demonstrates how application code moves from a
-developer's laptop to a container registry in a safe and repeatable way.
+## 2. What the product does
 
-## What the application does
+The user enters a repository such as:
 
-The API manages tasks with these fields:
+```text
+continuum235/github-actions-demo
+```
 
-- `id`: unique task number;
-- `title`: short task name;
-- `description`: optional details;
-- `done`: whether the task is complete; and
-- `created_at`: when the task was created.
+The dashboard displays:
 
-Available endpoints:
+- the latest workflow name and result;
+- the branch and short commit SHA;
+- build status;
+- test status;
+- deployment status;
+- links to failed GitHub jobs;
+- a suggested next debugging step;
+- a failure fingerprint with the first useful error line; and
+- a likely error category such as dependency, permissions, test, or build.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/health` | Check whether the API is running |
-| `POST` | `/tasks` | Create a task |
-| `GET` | `/tasks` | List tasks |
-| `GET` | `/tasks/{id}` | Get one task |
-| `PUT` | `/tasks/{id}` | Update a task |
-| `DELETE` | `/tasks/{id}` | Delete a task |
+The application is read-only. It cannot push code, rerun workflows, approve
+pull requests, or deploy anything.
 
-## Architecture
-
-### CI/CD architecture
+## 3. Architecture
 
 ```mermaid
 flowchart LR
-    Developer[Developer laptop] --> GitHub[GitHub repository]
-    GitHub --> Actions[GitHub Actions]
-    Actions --> Lint[ Ruff lint ]
-    Actions --> Test[ pytest tests ]
-    Lint --> Gate{Checks pass?}
-    Test --> Gate
-    Gate --> Build[Build Docker image]
-    Build --> Scan[Trivy security scan]
-    Scan --> GHCR[GitHub Container Registry]
-    GHCR --> Render[Render deployment]
+    Developer[Developer] --> Browser[React dashboard]
+    Browser --> Backend[FastAPI backend]
+    Backend --> GitHub[GitHub Actions REST API]
 ```
 
-Every push and pull request runs linting and tests. Building and publishing
-only happen after a successful push to `main`.
+### Frontend
 
-### Local Docker architecture
+The React frontend runs in an Nginx container on port `3000`. It sends the
+selected repository name to the backend and displays the returned JSON.
+
+### Backend
+
+The FastAPI backend runs on port `8000`. It:
+
+1. validates the repository name;
+2. reads the GitHub token from the server environment;
+3. requests recent workflow runs from GitHub;
+4. requests jobs for the latest run;
+5. classifies jobs into simple delivery stages; and
+6. downloads and sanitizes a failed job log; and
+7. returns status, a fingerprint, and a suggestion to the frontend.
+
+### GitHub token
+
+The token is never sent to the browser. It stays inside the API container and
+is used only for read-only GitHub API requests.
+
+If the token is accidentally exposed, revoke it immediately and create a new
+one. Do not put a token in React code, screenshots, Git commits, or issue text.
+
+### Data storage
+
+The current MVP does not require a database. It fetches live workflow data from
+GitHub and returns it to the browser. A database can be added later for saved
+repositories, users, historical runs, or cached results.
+
+## 4. Request flow
 
 ```mermaid
-flowchart LR
-    User[Developer or client] --> API[FastAPI container]
-    User --> Frontend[React frontend]
-    Frontend --> API
-    API --> Neon[(Neon hosted PostgreSQL)]
+sequenceDiagram
+    participant User
+    participant React
+    participant FastAPI
+    participant GitHub
+
+    User->>React: Enter owner/repository
+    React->>FastAPI: GET /api/pipeline?repository=owner/name
+    FastAPI->>GitHub: List workflow runs
+    GitHub-->>FastAPI: Latest runs
+    FastAPI->>GitHub: List jobs for latest run
+    GitHub-->>FastAPI: Job statuses
+    FastAPI-->>React: Status, stages, suggestion
+    React-->>User: Dashboard result
 ```
 
-Docker Compose starts the API container and gives it the Neon connection string.
-Neon runs and manages the PostgreSQL database separately from the application
-container.
+## 5. How stage detection works
 
-## Technology in simple terms
+The first version uses explainable rules based on job names:
 
-| Technology | Role |
+| Job name contains | Detected stage |
 | --- | --- |
-| Python 3.12 | Programming language |
-| FastAPI | Web API framework |
-| React + Vite | Interactive web frontend |
-| SQLAlchemy | Python database toolkit and ORM |
-| Neon PostgreSQL | Managed production database |
-| pytest | Automated testing |
-| Ruff | Fast Python linting |
-| Docker | Packages the application into a container |
-| Docker Compose | Runs the API container locally |
-| GitHub Actions | Automates testing and delivery |
-| GHCR | Stores Docker images |
-| Trivy | Scans images for vulnerabilities |
+| `test`, `lint`, `quality`, `check` | Test |
+| `build`, `image`, `scan`, `package` | Build |
+| `deploy`, `release`, `publish`, `production` | Deployment |
+| Anything else | Other |
 
-## Interview questions and model answers
+This is deliberately simple. It works well with common GitHub Actions job
+names and is easy to explain during an interview.
 
-### 1. Why use FastAPI?
+## 6. Failure Fingerprint
 
-FastAPI provides type validation, automatic API documentation, and good
-performance while keeping the Python code simple.
+When a job fails, the backend requests that job's log from GitHub. It then:
 
-### 2. Why use PostgreSQL instead of SQLite in production?
+1. removes terminal formatting codes;
+2. redacts common tokens, passwords, connection strings, and secrets;
+3. finds the first useful line containing an error signal;
+4. classifies the failure; and
+5. returns a short next-step recommendation.
 
-PostgreSQL handles concurrent users, reliable transactions, and production
-workloads better. SQLite is used in tests because it is fast and needs no
-external database server.
+The dashboard displays the result like this:
 
-### 3. Why override the database in tests?
+```text
+Stage: build
+Failed job: Build and push image
+Category: Build failure
+First error: failed to resolve base image
+Suggested action: Check the Dockerfile and the first Docker build error.
+```
 
-The tests replace PostgreSQL with an in-memory SQLite database. This makes them
-fast, isolated, and easy to run in CI.
+This is the project's main differentiator from the standard GitHub Actions
+view: it points the user to the first useful error instead of making them scan
+the entire log.
 
-### 4. What does Docker Compose do?
+## 7. How suggestions work
 
-Docker Compose builds and runs the React frontend and API containers locally.
-It loads the Neon connection string from `.env` and passes it into the API
-container.
+When a failed job is found, the backend returns a focused suggestion:
 
-### 5. Why use a managed database?
+| Failed stage | Suggestion |
+| --- | --- |
+| Test | Inspect the first failing test and reproduce it locally with pytest. |
+| Build | Check dependencies, the Dockerfile, and the first build error. |
+| Deployment | Check secrets, environment variables, image tags, and platform logs. |
+| Other | Open the job logs and inspect the first real error. |
 
-Neon manages PostgreSQL backups, availability, networking, and database
-operations, so the project does not need to run a database container locally.
+This is an AI-style assistant, but the current implementation is rule-based.
+That keeps it free, predictable, and safe while the project is being built.
 
-### 6. Why keep the database URL in an environment variable?
+## 8. Optional future AI layer
 
-It keeps credentials and environment-specific connection details out of source
-code. The Neon URL should never be committed to Git.
+An LLM can be added later to summarize selected failure logs. A safe design
+would:
 
-### 7. Why use a multi-stage Docker build?
+1. download only the failed job logs;
+2. remove tokens, passwords, and connection strings;
+3. send only the sanitized error section to the AI provider;
+4. show the explanation as advice, not an automatic fix; and
+5. keep all repository changes under explicit user control.
 
-The builder stage installs dependencies, while the final stage contains only
-what is needed to run the application. This reduces unnecessary image content.
+The first version intentionally does not send private logs to an external AI
+service.
 
-### 8. Why run the container as a non-root user?
+## 9. Environment variables
 
-If the application is compromised, a non-root user has fewer permissions and
-limits the possible damage.
+```env
+GITHUB_TOKEN=github_pat_your_read_only_token
+GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
+```
 
-### 9. What does `.dockerignore` do?
+`GITHUB_REPOSITORY` is used when the frontend leaves the repository field
+blank. A repository passed in the URL is validated as `owner/name`.
 
-It keeps unnecessary or sensitive files, such as tests, caches, Git files,
-local databases, and `.env`, out of the Docker build context.
+## 10. API contract
 
-### 10. What does `needs: lint-and-test` do?
+### `GET /health`
 
-It makes the image publishing job wait for the lint and test job to finish
-successfully.
+Returns:
 
-### 11. When does the image get pushed to GHCR?
+```json
+{"status":"ok"}
+```
 
-Only after a successful push to the `main` branch and only when linting and
-tests have passed.
+### `GET /api/pipeline?repository=owner/name`
 
-### 12. Why use both `latest` and commit-SHA tags?
+Returns the selected repository, latest run, jobs, and suggestion:
 
-`latest` is convenient for referring to the newest image. The commit-SHA tag
-identifies one exact version and makes releases traceable.
+```json
+{
+  "repository": "owner/project",
+  "run": {
+    "id": 123,
+    "name": "CI/CD",
+    "branch": "main",
+    "status": "completed",
+    "conclusion": "failure",
+    "event": "push",
+    "commit": "abc1234",
+    "url": "https://github.com/owner/project/actions/runs/123",
+    "created_at": "2026-12-09T14:00:00+00:00"
+  },
+  "jobs": [],
+  "suggestion": "Check the failed test job.",
+  "fingerprint": {
+    "stage": "test",
+    "step": "Run tests",
+    "category": "Test failure",
+    "message": "AssertionError: expected 200",
+    "suggestion": "Reproduce the first failing test locally with pytest.",
+    "logs_url": "https://github.com/owner/project/actions/runs/123/job/456"
+  }
+}
+```
 
-### 13. How are secrets handled?
+## 11. DevOps architecture
 
-Local secrets are stored in `.env`, which is ignored by Git. GitHub uses its
-built-in `GITHUB_TOKEN`, so registry credentials are not hardcoded.
+```mermaid
+flowchart LR
+    Commit[Push or pull request] --> Checks[Ruff and pytest]
+    Checks --> Gate{Passed?}
+    Gate -->|main only| Build[Build image]
+    Build --> Scan[Trivy scan]
+    Scan --> Registry[GHCR]
+    Registry --> Deploy[Optional Render deployment]
+```
 
-### 14. What does Trivy do?
+The `lint-and-test` job runs for every push and pull request. The
+`build-and-push` job runs only for a successful push to `main` because it uses
+`needs: lint-and-test` and a branch condition.
 
-Trivy checks the operating system packages and Python libraries in the image
-for known security vulnerabilities. Critical findings fail the pipeline.
+## 12. Interview explanation
 
-### 15. How would you debug a failed deployment?
+> I built a read-only CI/CD dashboard using React and FastAPI. The backend
+> reads GitHub Actions runs and jobs with a fine-grained read-only token,
+> classifies failures into build, test, and deployment stages, and provides an
+> explainable next-step suggestion. The frontend never receives the token and
+> the system does not make repository changes. Docker Compose runs the frontend
+> and backend, GitHub Actions tests,
+> scans, and publishes the images.
 
-I would inspect the failed workflow step, verify environment variables and
-image tags, check container logs, confirm database health, and reproduce the
-problem locally with Docker Compose.
+## 13. Main lessons
 
-## Resume bullet points
-
-- Built and containerized a FastAPI task-tracking API with Neon PostgreSQL,
-  SQLAlchemy, Docker Compose, and non-root execution.
-
-- Implemented GitHub Actions CI/CD automation that runs Ruff and pytest on
-  every change, then builds, scans, and publishes SHA-tagged images to GHCR on
-  merges to `main`.
-
-- Created isolated SQLite API tests and documented a reproducible local
-  workflow using pinned Python dependencies, Makefile commands, and
-  environment-based configuration.
-
-## Five things that can break and how to debug them
-
-### 1. Ruff fails
-
-Run `ruff check .` locally. Read the file and line reported by Ruff, fix the
-style or import problem, and push again.
-
-### 2. pytest fails
-
-Run `pytest -vv` to see the failing test and traceback. Check the API response,
-database override, and test data setup.
-
-### 3. Docker build fails
-
-Inspect the Docker build step. Check the Dockerfile paths, Python version,
-dependency pins, and whether the base image is available.
-
-### 4. GHCR push fails
-
-Confirm that the workflow is running on `main`, that the job has
-`packages: write` permission, and that it uses `GITHUB_TOKEN` for login.
-
-### 5. Trivy finds a critical vulnerability
-
-Identify the affected package, update the base image or dependency, rebuild the
-image locally, and run the scan again before pushing.
-
-## Main lesson
-
-The important lesson is not only how to write the API. It is how to create a
-repeatable path from code to delivery:
-
-1. write and test the application;
-2. package it in a secure container;
-3. run it locally with Compose and connect it to Neon;
-4. automate quality checks with GitHub Actions; and
-5. publish only tested and scanned images.
+- Keep secrets on the server side.
+- Start with a small, explainable feature before adding an LLM.
+- Read-only integrations are safer than automatic repository changes.
+- A good dashboard should point users to the first useful error.
+- CI/CD tooling should be tested with both successful and failing pipelines.

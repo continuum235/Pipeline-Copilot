@@ -1,351 +1,188 @@
-# Task Tracker API Runbook
+# Pipeline Copilot Runbook
 
-This runbook explains how to take the project from a fresh checkout to a
-running API, verify it, push it through CI/CD, and clean it up afterward.
+This runbook starts the read-only GitHub Actions dashboard from a fresh
+checkout and explains how to diagnose the common setup errors.
 
 ## 1. Prerequisites
 
-Install the following tools:
+Install:
 
 - Git
-- Python 3.12
-- Docker Desktop or Docker Engine
-- Docker Compose v2
-- GNU Make (optional but recommended)
-- A Neon account and project
+- Docker and Docker Compose v2
+- Python 3.12 for local backend checks
+- Node.js and npm for frontend-only development
 
-Check the installations:
+Check Docker:
 
 ```bash
-git --version
-python3.12 --version
 docker --version
 docker compose version
-make --version
 ```
 
-In Neon, create a project and copy its pooled connection string from the
-dashboard. The connection string is the only database setting this application
-needs.
+## 2. Configure GitHub access
 
-On Windows, use Docker Desktop with WSL2, or use PowerShell with GNU Make
-installed separately. The commands below use macOS/Linux/WSL syntax unless a
-Windows alternative is shown.
-
-## 2. Get the project
-
-Clone the repository and enter its directory:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
-cd YOUR_REPOSITORY
-```
-
-If the project already exists locally:
-
-```bash
-cd task-tracker-devops
-git pull origin main
-```
-
-## 3. Configure environment variables
-
-Create the local environment file:
+Create a fine-grained GitHub token with read-only access to repository metadata
+and Actions. Add it to `.env`; never commit it or paste it into the frontend.
 
 ```bash
 cp .env.example .env
 ```
 
-Windows PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Open `.env` and replace the example URL with the pooled connection string from
-your Neon dashboard. Keep `sslmode=require` enabled:
+Edit `.env`:
 
 ```env
-DATABASE_URL=postgresql+psycopg2://neon_user:neon_password@ep-example-123456.us-east-2.aws.neon.tech/neondb?sslmode=require
+GITHUB_TOKEN=github_pat_your_read_only_token
+GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
 ```
 
-Create the Neon project and database before starting the API. Never commit
-`.env`; it is excluded by `.gitignore`.
+If a token is exposed, revoke it immediately and create a replacement.
 
-## 4. Create a Python development environment
+## 3. Start the application
 
-This step is useful for running linting and tests directly on the host:
-
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-make install
-```
-
-Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-## 5. Run quality checks locally
-
-Run linting:
-
-```bash
-make lint
-```
-
-Run tests:
-
-```bash
-make test
-```
-
-Expected result:
-
-```text
-5 passed
-```
-
-If either command fails, fix the problem before building or pushing the image.
-
-## 6. Build the Docker image
-
-Build the API image directly:
-
-```bash
-make build
-```
-
-Equivalent command:
-
-```bash
-docker build -t task-tracker-api:local .
-```
-
-Confirm that the image exists:
-
-```bash
-docker images task-tracker-api
-```
-
-The Dockerfile uses a builder stage, Python 3.12 slim for the final image, and
-the non-root `app` user.
-
-## 7. Start the complete system
-
-Start the React frontend and API container, connected to Neon:
+Build and start the backend and frontend:
 
 ```bash
 docker compose up --build
 ```
 
-To run in the background:
+Run in the background:
 
 ```bash
 docker compose up --build --detach
 ```
 
-Compose will build and start the frontend and API containers. The API connects
-to the Neon database using `DATABASE_URL`; no local PostgreSQL container is
-started.
+The services are:
 
-Check service status:
+| Service | URL | Purpose |
+| --- | --- | --- |
+| Frontend | `http://localhost:3000` | Pipeline dashboard |
+| API | `http://localhost:8000` | Backend service |
+| Swagger | `http://localhost:8000/docs` | API documentation |
 
-```bash
-docker compose ps
-```
+## 4. Verify the application
 
-The frontend and API should be running. Neon database health is monitored from
-the Neon dashboard.
-
-## 8. Verify the running API
-
-Check the health endpoint:
+Check the backend:
 
 ```bash
 curl --fail http://localhost:8000/health
 ```
 
-Expected response:
+Expected:
 
 ```json
 {"status":"ok"}
 ```
 
-Create a task:
+Check both containers:
 
 ```bash
-curl --request POST http://localhost:8000/tasks \
-  --header 'Content-Type: application/json' \
-  --data '{"title":"Run the project","description":"Verify the full stack"}'
+docker compose ps
 ```
 
-List tasks:
+Open `http://localhost:3000`, enter a repository in `owner/name` format, and
+select **Inspect pipeline**.
+
+The dashboard shows:
+
+- latest workflow result;
+- build, test, and deployment stages;
+- failed job links;
+- a suggested next debugging step; and
+- a sanitized failure fingerprint when a job log is available.
+
+## 5. Test the pipeline endpoint directly
 
 ```bash
-curl http://localhost:8000/tasks
+curl "http://localhost:8000/api/pipeline?repository=owner/name"
 ```
 
-Open the interactive API documentation at:
+Do not include the GitHub token in this command. The backend reads it from the
+container environment.
 
-```text
-http://localhost:8000/docs
-```
+## 6. Verify the token safely
 
-Open the task dashboard at:
-
-```text
-http://localhost:3000
-```
-
-## 9. Inspect logs
-
-Show logs for all services:
+Never print the token. Check only whether it exists:
 
 ```bash
-docker compose logs
+docker compose exec api sh -lc \
+  'if [ -n "$GITHUB_TOKEN" ]; then echo "token loaded"; else echo "token missing"; fi'
 ```
 
-Follow API logs:
+If it is missing, recreate the containers after editing `.env`:
+
+```bash
+docker compose down --remove-orphans
+docker compose up --build --force-recreate
+```
+
+Make sure `.env` is in the project root beside `docker-compose.yml`, not only
+in `.env.example`.
+
+## 7. Run local quality checks
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+make install
+make lint
+make test
+```
+
+Build the frontend bundle:
+
+```bash
+make frontend-build
+```
+
+## 8. Inspect logs
 
 ```bash
 docker compose logs --follow api
-```
-
-Follow frontend logs:
-
-```bash
 docker compose logs --follow frontend
 ```
 
-## 10. Stop the system
+Useful errors:
 
-Stop and remove the containers and network:
+| Error | Meaning |
+| --- | --- |
+| `GITHUB_TOKEN is not configured on the server` | The API container did not receive `.env` |
+| HTTP 401 or 403 | Token is invalid or lacks access |
+| HTTP 404 | Repository name is wrong or inaccessible |
+| `Could not reach GitHub` | Network or GitHub API connectivity issue |
+| Frontend cannot reach API | API is stopped or CORS/URL is misconfigured |
+
+## 9. Stop the application
 
 ```bash
 docker compose down
 ```
 
-The API container is removed, but all database data remains safely in Neon.
+No database volume is created by this MVP. The dashboard reads live data from
+GitHub each time it is refreshed.
 
-## 11. Run the GitHub Actions pipeline
+## 10. CI/CD pipeline
 
-First, create a GitHub repository and update the README badge placeholders.
-Then configure the Git identity and remote:
-
-```bash
-git config user.name "Your Name"
-git config user.email "you@example.com"
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
-```
-
-Commit and push the project:
+Push changes to GitHub:
 
 ```bash
 git add .
-git commit -m "Build Task Tracker DevOps project"
-git branch -M main
-git push --set-upstream origin main
+git commit -m "Update Pipeline Copilot"
+git push origin main
 ```
 
-The workflow in `.github/workflows/ci-cd.yml` then behaves as follows:
+GitHub Actions then:
 
-- every push runs Ruff and pytest;
-- every pull request runs Ruff and pytest;
-- a push to `main` waits for those checks;
-- the Docker image is built only after the checks pass;
-- Trivy scans the image for critical vulnerabilities; and
-- the image is pushed to GHCR with `latest` and commit-SHA tags.
+1. runs Ruff and pytest on every push and pull request;
+2. builds the image only after checks pass on `main`;
+3. normalizes the GHCR image name to lowercase;
+4. pushes `latest` and `sha-<commit>` tags; and
+5. scans the exact SHA tag with Trivy.
 
-The workflow uses GitHub's built-in `GITHUB_TOKEN`. The build job needs these
-minimal permissions:
+## 11. Security checklist
 
-```yaml
-contents: read
-packages: write
-```
-
-After a successful run, the image is available at:
-
-```text
-ghcr.io/YOUR_USERNAME/YOUR_REPOSITORY:latest
-```
-
-## 12. Optional deployment handoff
-
-The project architecture shows Render as the deployment target. A deployment
-service should use the GHCR image and provide this runtime value:
-
-- `DATABASE_URL`
-
-Do not place production credentials in the repository. Add them through the
-deployment platform's secret or environment-variable settings.
-
-## 13. Troubleshooting
-
-### Port 8000 is already in use
-
-Find the process or container using the port:
-
-```bash
-docker ps
-```
-
-Stop the conflicting container, or change the host-side port in
-`docker-compose.yml`, for example:
-
-```yaml
-ports:
-  - "8001:8000"
-```
-
-The API would then be available at `http://localhost:8001`.
-
-### Cannot connect to Neon
-
-Check that the Neon project is running and that `DATABASE_URL` is copied
-correctly from the Neon dashboard. The URL must use SSL and must be reachable
-from the machine running Docker.
-
-Correct:
-
-```text
-postgresql+psycopg2://neon_user:neon_password@ep-example-123456.us-east-2.aws.neon.tech/neondb?sslmode=require
-```
-
-### GitHub image push fails
-
-Check that:
-
-1. the workflow ran from a push to `main`;
-2. the `build-and-push` job received `packages: write` permission;
-3. the GHCR image name is correct; and
-4. the login step uses `secrets.GITHUB_TOKEN`.
-
-### Trivy fails
-
-Read the package and version named in the Trivy output. Update the dependency
-or base image, rebuild, and push again.
-
-## 14. End-to-end checklist
-
-- [ ] Python 3.12 and Docker are installed.
-- [ ] `.env` was created from `.env.example`.
-- [ ] Dependencies were installed in a virtual environment.
-- [ ] `make lint` passes.
-- [ ] `make test` passes.
-- [ ] Docker image builds successfully.
-- [ ] Neon project is created and reachable.
-- [ ] API `/health` returns `{"status":"ok"}`.
-- [ ] React dashboard opens at `http://localhost:3000`.
-- [ ] A task can be created and listed.
-- [ ] Changes are pushed to GitHub.
-- [ ] GitHub Actions lint and test job passes.
-- [ ] The `main` build, Trivy scan, and GHCR push pass.
-- [ ] Production secrets are configured outside Git.
+- [ ] `.env` is ignored by Git.
+- [ ] The GitHub token is fine-grained and read-only.
+- [ ] The token is not in React code, screenshots, logs, or commits.
+- [ ] Exposed tokens are revoked immediately.
+- [ ] The dashboard remains read-only.
+- [ ] Production secrets are configured outside the repository.

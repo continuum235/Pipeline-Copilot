@@ -1,1 +1,1 @@
-"""Task Tracker API package."""
+"""Pipeline Copilot API package."""

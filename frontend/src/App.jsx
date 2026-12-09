@@ -1,209 +1,169 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
-async function request(path, options = {}) {
-  const response = await fetch(`${API_URL}${path}`, {
-    headers: { "Content-Type": "application/json", ...options.headers },
-    ...options,
-  });
+async function loadPipeline(repository) {
+  const query = repository ? `?repository=${encodeURIComponent(repository)}` : "";
+  const response = await fetch(`${API_URL}/api/pipeline${query}`);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.detail || "Could not load pipeline data.");
+  return body;
+}
 
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(detail || `Request failed with status ${response.status}`);
-  }
+function statusLabel(run) {
+  if (!run) return "NO RUNS";
+  if (run.status !== "completed") return run.status.toUpperCase();
+  return run.conclusion?.toUpperCase() || "UNKNOWN";
+}
 
-  return response.status === 204 ? null : response.json();
+function statusClass(value) {
+  if (["success", "passed"].includes(value?.toLowerCase())) return "success";
+  if (["failure", "failed", "cancelled"].includes(value?.toLowerCase())) return "failure";
+  return "pending";
 }
 
 function App() {
-  const [tasks, setTasks] = useState([]);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [loading, setLoading] = useState(true);
+  const [repository, setRepository] = useState("");
+  const [pipeline, setPipeline] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadTasks() {
+  async function refresh() {
+    setLoading(true);
+    setError("");
     try {
-      setError("");
-      setTasks(await request("/tasks"));
+      setPipeline(await loadPipeline(repository.trim()));
     } catch (loadError) {
-      setError(`Could not load tasks: ${loadError.message}`);
+      setError(loadError.message);
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadTasks();
+    refresh();
   }, []);
 
-  async function addTask(event) {
-    event.preventDefault();
-    if (!title.trim()) return;
-
-    try {
-      setError("");
-      const newTask = await request("/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim() || null,
-        }),
-      });
-      setTasks((currentTasks) => [...currentTasks, newTask]);
-      setTitle("");
-      setDescription("");
-    } catch (taskError) {
-      setError(`Could not create task: ${taskError.message}`);
-    }
-  }
-
-  async function toggleTask(task) {
-    try {
-      const updatedTask = await request(`/tasks/${task.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ done: !task.done }),
-      });
-      setTasks((currentTasks) =>
-        currentTasks.map((currentTask) =>
-          currentTask.id === updatedTask.id ? updatedTask : currentTask,
-        ),
-      );
-    } catch (taskError) {
-      setError(`Could not update task: ${taskError.message}`);
-    }
-  }
-
-  async function deleteTask(taskId) {
-    try {
-      await request(`/tasks/${taskId}`, { method: "DELETE" });
-      setTasks((currentTasks) => currentTasks.filter((task) => task.id !== taskId));
-    } catch (taskError) {
-      setError(`Could not delete task: ${taskError.message}`);
-    }
-  }
-
-  const visibleTasks = useMemo(() => {
-    if (filter === "active") return tasks.filter((task) => !task.done);
-    if (filter === "completed") return tasks.filter((task) => task.done);
-    return tasks;
-  }, [filter, tasks]);
-
-  const completedCount = tasks.filter((task) => task.done).length;
+  const run = pipeline?.run;
+  const failedJobs = pipeline?.jobs.filter((job) => job.conclusion === "failure") || [];
+  const stages = ["build", "test", "deployment"].map((stage) => {
+    const job = pipeline?.jobs.find((item) => item.stage === stage);
+    return { stage, job };
+  });
 
   return (
     <main className="page-shell">
-      <section className="hero">
+      <header className="topbar">
+        <div className="brand-mark">⌁</div>
         <div>
-          <p className="eyebrow">TASK TRACKER</p>
-          <h1>Make progress visible.</h1>
-          <p className="hero-copy">
-            A focused workspace for turning today&apos;s priorities into finished work.
-          </p>
+          <p className="eyebrow">PIPELINE COPILOT</p>
+          <h1>Understand every build.</h1>
         </div>
-        <div className="progress-card">
-          <span>{completedCount} completed</span>
-          <strong>{tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0}%</strong>
-          <div className="progress-track">
-            <div
-              className="progress-value"
-              style={{ width: `${tasks.length ? (completedCount / tasks.length) * 100 : 0}%` }}
-            />
-          </div>
+        <div className="read-only-badge">READ-ONLY MONITOR</div>
+      </header>
+
+      <section className="repo-form panel">
+        <div>
+          <p className="eyebrow">GITHUB REPOSITORY</p>
+          <h2>What should we inspect?</h2>
+          <p className="muted">Enter <code>owner/repository</code>, or leave it blank to use your server default.</p>
         </div>
+        <form onSubmit={(event) => { event.preventDefault(); refresh(); }}>
+          <input
+            aria-label="GitHub repository"
+            onChange={(event) => setRepository(event.target.value)}
+            placeholder="octocat/hello-world"
+            value={repository}
+          />
+          <button className="primary-button" disabled={loading} type="submit">
+            {loading ? "Checking..." : "Inspect pipeline →"}
+          </button>
+        </form>
       </section>
 
-      <section className="content-grid">
-        <form className="task-form panel" onSubmit={addTask}>
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">NEW TASK</p>
-              <h2>What needs doing?</h2>
-            </div>
-            <span className="plus-mark">+</span>
-          </div>
-          <label>
-            Title
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder="e.g. Review deployment logs"
-              maxLength={200}
-              required
-            />
-          </label>
-          <label>
-            Description <span className="optional">Optional</span>
-            <textarea
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Add a little context..."
-              rows="4"
-            />
-          </label>
-          <button className="primary-button" type="submit">Add task <span>→</span></button>
-        </form>
+      {error && <div className="error-message">{error}</div>}
 
-        <section className="tasks-panel panel">
-          <div className="section-heading task-heading">
-            <div>
-              <p className="eyebrow">YOUR WORK</p>
-              <h2>Tasks <span className="count-pill">{tasks.length}</span></h2>
+      {pipeline && (
+        <>
+          <section className="overview-grid">
+            <div className="panel repo-card">
+              <p className="eyebrow">REPOSITORY</p>
+              <h2>{pipeline.repository}</h2>
+              <p className="muted">Latest GitHub Actions workflow</p>
+              {run && <a href={run.url} rel="noreferrer" target="_blank">Open run on GitHub ↗</a>}
             </div>
-            <div className="filters" aria-label="Filter tasks">
-              {[["all", "All"], ["active", "Active"], ["completed", "Done"]].map(([value, label]) => (
-                <button
-                  className={filter === value ? "filter-button selected" : "filter-button"}
-                  key={value}
-                  onClick={() => setFilter(value)}
-                  type="button"
-                >
-                  {label}
-                </button>
+            <div className={`panel status-card ${statusClass(run?.conclusion || run?.status)}`}>
+              <p className="eyebrow">LATEST RESULT</p>
+              <strong>{statusLabel(run)}</strong>
+              <span>{run ? `${run.name} · ${run.branch}` : "No workflow runs found"}</span>
+            </div>
+          </section>
+
+          <section className="panel pipeline-panel">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">DELIVERY FLOW</p>
+                <h2>Build to deployment</h2>
+              </div>
+              {run && <span className="commit">commit {run.commit}</span>}
+            </div>
+            <div className="stage-grid">
+              {stages.map(({ stage, job }) => (
+                <article className="stage-card" key={stage}>
+                  <span className={`stage-dot ${statusClass(job?.conclusion || job?.status)}`} />
+                  <p>{stage}</p>
+                  <strong>{job ? (job.conclusion || job.status).toUpperCase() : "NOT FOUND"}</strong>
+                  {job?.url && <a href={job.url} rel="noreferrer" target="_blank">View job ↗</a>}
+                </article>
               ))}
             </div>
-          </div>
+          </section>
 
-          {error && <div className="error-message">{error}</div>}
-          {loading && <p className="empty-state">Loading your tasks...</p>}
-          {!loading && !visibleTasks.length && (
-            <div className="empty-state">
-              <span className="empty-icon">✦</span>
-              <strong>{tasks.length ? "Nothing in this view" : "Your list is clear"}</strong>
-              <span>{tasks.length ? "Try another filter." : "Add your first task to get moving."}</span>
+          <section className="suggestion panel">
+            <div className="spark">✦</div>
+            <div>
+              <p className="eyebrow">SUGGESTED NEXT STEP</p>
+              <h2>{failedJobs.length ? "Here is where to start" : "Your pipeline looks healthy"}</h2>
+              <p>{pipeline.suggestion}</p>
             </div>
-          )}
-          <div className="task-list">
-            {visibleTasks.map((task) => (
-              <article className={task.done ? "task-row completed" : "task-row"} key={task.id}>
-                <button
-                  aria-label={task.done ? `Mark ${task.title} active` : `Complete ${task.title}`}
-                  className="check-button"
-                  onClick={() => toggleTask(task)}
-                  type="button"
-                >
-                  {task.done ? "✓" : ""}
-                </button>
-                <div className="task-copy">
-                  <h3>{task.title}</h3>
-                  {task.description && <p>{task.description}</p>}
+          </section>
+
+          {pipeline.fingerprint && (
+            <section className="fingerprint panel">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">FAILURE FINGERPRINT</p>
+                  <h2>Start here</h2>
                 </div>
-                <button
-                  aria-label={`Delete ${task.title}`}
-                  className="delete-button"
-                  onClick={() => deleteTask(task.id)}
-                  type="button"
-                >
-                  ×
-                </button>
-              </article>
-            ))}
-          </div>
-        </section>
-      </section>
-      <footer>Connected to FastAPI <span>•</span> Neon PostgreSQL</footer>
+                <span className="category-pill">{pipeline.fingerprint.category}</span>
+              </div>
+              <div className="fingerprint-grid">
+                <div><span>Stage</span><strong>{pipeline.fingerprint.stage}</strong></div>
+                <div><span>Failed job</span><strong>{pipeline.fingerprint.step}</strong></div>
+              </div>
+              <pre className="error-line">{pipeline.fingerprint.message}</pre>
+              <div className="fingerprint-footer">
+                <p>{pipeline.fingerprint.suggestion}</p>
+                <a href={pipeline.fingerprint.logs_url} rel="noreferrer" target="_blank">Open full logs ↗</a>
+              </div>
+            </section>
+          )}
+
+          {failedJobs.length > 0 && (
+            <section className="panel failures">
+              <p className="eyebrow">FAILED JOBS</p>
+              {failedJobs.map((job) => (
+                <div className="failure-row" key={job.id}>
+                  <span className="failure-icon">!</span>
+                  <div><strong>{job.name}</strong><span>{job.stage} stage</span></div>
+                  <a href={job.url} rel="noreferrer" target="_blank">Inspect logs ↗</a>
+                </div>
+              ))}
+            </section>
+          )}
+        </>
+      )}
+      <footer>Read-only GitHub Actions monitor <span>•</span> No repository changes are made</footer>
     </main>
   );
 }

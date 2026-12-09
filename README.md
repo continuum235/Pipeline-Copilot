@@ -1,85 +1,144 @@
 # Pipeline Copilot
+# Pipeline Copilot
 
 ![CI/CD](https://github.com/YOUR_USERNAME/YOUR_REPOSITORY/actions/workflows/ci-cd.yml/badge.svg)
 
-A small, production-style Task Tracker API built to demonstrate a complete
-DevOps workflow. The application is written in Python with FastAPI, stores data
-in Neon hosted PostgreSQL, runs in Docker Compose locally, and publishes
-container images to GitHub Container Registry through GitHub Actions.
+Pipeline Copilot is a small, read-only dashboard for understanding GitHub
+Actions pipelines. Give it a GitHub repository and a read-only GitHub token.
+It shows the latest workflow result, identifies build/test/deployment jobs, and
+suggests where to start debugging when a job fails.
+
+For failed jobs, it also creates a failure fingerprint: the first useful error
+line, likely category, failed job, and one focused next action.
+
+It does not change repositories, rerun workflows, merge pull requests, or
+deploy applications.
+
+## Problem it solves
+
+GitHub Actions shows detailed logs, but a student or developer may not know
+which log to open first when a pipeline fails. Pipeline Copilot provides a
+simple summary:
+
+```text
+Repository: owner/project
+Latest result: FAILURE
+
+Build       PASSED
+Tests       FAILED
+Deployment  NOT STARTED
+
+Suggested next step:
+Open the failed test job and reproduce the first failing test locally.
+```
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Developer[Developer] --> GitHub[GitHub]
-    GitHub --> Actions[GitHub Actions]
-    Actions --> Lint[Lint]
-    Actions --> Test[Test]
-    Actions --> Build[Build image]
-    Build --> Scan[Trivy scan]
-    Scan --> GHCR[GHCR]
-    GHCR --> Render[Render deployment]
+    User[Developer] --> UI[React dashboard]
+    UI --> API[FastAPI backend]
+    API --> GitHub[GitHub Actions API]
+    GitHub --> API
 ```
 
-Pull requests and all pushes run linting and tests. Only a successful push to
-`main` builds, scans, and publishes an image. Render is the intended deployment
-target after the image is available in GHCR.
+The GitHub token stays in the backend container. The browser sends only a
+repository name such as `owner/repository`.
 
-## Tech stack
+### Delivery architecture
+
+```mermaid
+flowchart LR
+    Developer[Developer] --> GitHub[GitHub repository]
+    GitHub --> Actions[GitHub Actions]
+    Actions --> Checks[Ruff and pytest]
+    Checks --> Image[Build Docker image]
+    Image --> Scan[Trivy scan]
+    Scan --> GHCR[GHCR]
+```
+
+## Technology stack
 
 | Area | Technology |
 | --- | --- |
-| Language | Python 3.12 |
-| API | FastAPI + Uvicorn |
 | Frontend | React + Vite |
-| ORM | SQLAlchemy |
-| Database | Neon hosted PostgreSQL |
-| Testing | pytest + FastAPI TestClient |
-| Code quality | Ruff |
+| Backend | FastAPI + Uvicorn |
+| GitHub integration | GitHub REST API |
+| Tests | pytest |
+| Quality | Ruff |
 | Containers | Docker + Docker Compose |
 | CI/CD | GitHub Actions |
-| Registry | GitHub Container Registry |
-| Security scanning | Trivy |
+| Image registry | GitHub Container Registry |
+| Security scan | Trivy |
+
+## GitHub token setup
+
+Create a fine-grained GitHub token with the smallest read-only permissions
+needed to inspect the repository:
+
+- Repository metadata: read-only
+- Actions: read-only
+- Contents: read-only when required for private repository access
+
+Never paste a token into the frontend or commit it to Git. If a token is
+accidentally exposed, revoke it immediately and create a replacement.
 
 ## Run locally
 
-Create a Neon project and copy its pooled PostgreSQL connection string into
-`.env`:
+Copy the example environment file:
 
 ```bash
 cp .env.example .env
+```
+
+Edit `.env`:
+
+```env
+GITHUB_TOKEN=github_pat_your_read_only_token
+GITHUB_REPOSITORY=YOUR_USERNAME/YOUR_REPOSITORY
+```
+
+Start the complete system:
+
+```bash
 docker compose up --build
 ```
 
-Replace the example `DATABASE_URL` with the connection string from Neon. Keep
-`sslmode=require` enabled. The API container connects to Neon over the
-internet; no local database container is started.
+Open the dashboard:
 
-The React dashboard is available at <http://localhost:3000>. The API is
-available at <http://localhost:8000>, and interactive Swagger docs are
-available at <http://localhost:8000/docs>.
+```text
+http://localhost:3000
+```
 
-Stop the services with:
+The API and Swagger documentation are available at:
+
+- <http://localhost:8000/health>
+- <http://localhost:8000/docs>
+
+Enter a repository as `owner/repository`, then select **Inspect pipeline**.
+
+Stop the application:
 
 ```bash
 docker compose down
 ```
 
-`docker compose down` removes the local API container. Database data remains in
-Neon and is managed from the Neon dashboard.
+The application is read-only and does not require a database to inspect
+GitHub Actions.
 
 ## Development commands
 
-Create and activate a Python 3.12 virtual environment, then install the
-dependencies:
+Backend setup:
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 make install
+make lint
+make test
 ```
 
-For frontend-only development:
+Frontend-only setup:
 
 ```bash
 make frontend-install
@@ -88,57 +147,95 @@ npm run dev
 ```
 
 The Vite development server uses `http://localhost:8000` as its API by
-default. Set `VITE_API_URL` if the API runs elsewhere.
+default. Set `VITE_API_URL` when the API runs elsewhere.
 
-Available Make targets:
+Useful Make targets:
 
 ```bash
-make lint     # Run Ruff
-make test     # Run pytest
-make build    # Build the Docker image
-make frontend-build # Build the React production bundle
-make up       # Build and start Compose services
-make down     # Stop and remove Compose services
+make lint
+make test
+make build
+make frontend-build
+make up
+make down
 ```
-
-On Windows, use WSL or install GNU Make separately. PowerShell users can copy
-the environment file with `Copy-Item .env.example .env`.
 
 ## API endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | Check API health |
-| `POST` | `/tasks` | Create a task |
-| `GET` | `/tasks` | List all tasks |
-| `GET` | `/tasks/{id}` | Get one task |
-| `PUT` | `/tasks/{id}` | Update a task |
-| `DELETE` | `/tasks/{id}` | Delete a task |
+| `GET` | `/health` | Check backend health |
+| `GET` | `/api/pipeline` | Inspect the configured repository |
+| `GET` | `/api/pipeline?repository=owner/name` | Inspect a selected repository |
+| `GET` | `/docs` | Open Swagger API documentation |
 
-Example request:
+The pipeline endpoint returns the latest workflow run, its jobs, detected
+stages, one suggested next step, and a sanitized failure fingerprint when a job
+fails.
 
-```bash
-curl --request POST http://localhost:8000/tasks \
-  --header 'Content-Type: application/json' \
-  --data '{"title":"Prepare interview notes","description":"Review CI/CD design"}'
-```
-
-## CI/CD
+## CI/CD workflow
 
 The workflow is defined in `.github/workflows/ci-cd.yml`.
 
 - Every push and pull request runs Ruff and pytest.
-- A push to `main` waits for those checks, builds the image, scans it with
-  Trivy, and pushes `latest` plus a commit-SHA tag to GHCR.
-- The workflow uses the built-in `GITHUB_TOKEN`; no registry password is
-  hardcoded in the repository.
+- Only a successful push to `main` builds and pushes the Docker image.
+- GHCR receives `latest` and commit-SHA tags.
+- Trivy scans the pushed image and fails on critical vulnerabilities.
+- The image name is normalized to lowercase before pushing and scanning.
 
-## What I learned
+## Current suggestion engine
 
-- How to package a FastAPI service as a small, non-root Docker image.
-- How an API container connects securely to a managed Neon PostgreSQL database.
-- How dependency overrides make API tests independent of external services.
-- How `needs:` creates a safe CI/CD promotion gate.
-- How image tags, layer caching, and vulnerability scanning fit into a
-  container delivery pipeline.
+The first version uses simple, explainable rules rather than sending private
+logs to an external AI service. It downloads the failed job log, removes common
+secrets, finds the first meaningful error line, and classifies it. Jobs are
+classified using their names:
 
+- `test`, `lint`, or `check` becomes the test stage;
+- `build`, `image`, or `scan` becomes the build stage; and
+- `deploy`, `release`, or `production` becomes the deployment stage.
+
+The dashboard then gives a focused debugging suggestion. An LLM can be added
+later to summarize selected logs, but that should be opt-in and carefully
+protected against secret leakage.
+
+## Troubleshooting
+
+### `GITHUB_TOKEN is not configured on the server`
+
+Make sure the token is in `.env`, not only `.env.example`, then recreate the
+container:
+
+```bash
+docker compose down --remove-orphans
+docker compose up --build --force-recreate
+```
+
+Check safely without printing the secret:
+
+```bash
+docker compose exec api sh -lc \
+  'if [ -n "$GITHUB_TOKEN" ]; then echo "token loaded"; else echo "token missing"; fi'
+```
+
+### GitHub returns 401 or 403
+
+Check that the token is active, has read-only Actions access, and can access
+the selected repository.
+
+### GitHub returns 404
+
+Check the repository spelling and use the exact `owner/repository` format.
+
+### Frontend cannot reach the API
+
+Confirm that both containers are running and that the API is available at
+`http://localhost:8000/health`.
+
+## Learning outcomes
+
+- Built a React dashboard that consumes a FastAPI service.
+- Used a server-side, read-only GitHub token safely.
+- Converted GitHub Actions data into simple delivery stages.
+- Added explainable suggestions for build, test, and deployment failures.
+- Containerized the frontend and backend separately.
+- Automated linting, tests, image publishing, and vulnerability scanning.

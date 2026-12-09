@@ -1,16 +1,11 @@
-"""FastAPI application entry point."""
+"""FastAPI application entry point for Pipeline Copilot."""
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import Base, engine
-from app.routes import router as task_router
+from app.pipeline import router as pipeline_router
 
-# Create tables for this small starter project. Later stages will add a
-# production migration tool; keeping startup simple helps us learn the API.
-Base.metadata.create_all(bind=engine)
-
-app = FastAPI(title="Task Tracker API", version="1.0.0")
+app = FastAPI(title="Pipeline Copilot API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://localhost:5173"],
@@ -18,7 +13,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(task_router)
+app.include_router(pipeline_router)
 
 
 @app.get("/health")
