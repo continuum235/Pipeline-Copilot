@@ -139,7 +139,7 @@ the non-root `app` user.
 
 ## 7. Start the complete system
 
-Start the API container and connect it to Neon:
+Start the React frontend and API container, connected to Neon:
 
 ```bash
 docker compose up --build
@@ -151,8 +151,9 @@ To run in the background:
 docker compose up --build --detach
 ```
 
-Compose will build and start the API container. The API connects to the Neon
-database using `DATABASE_URL`; no local PostgreSQL container is started.
+Compose will build and start the frontend and API containers. The API connects
+to the Neon database using `DATABASE_URL`; no local PostgreSQL container is
+started.
 
 Check service status:
 
@@ -160,7 +161,7 @@ Check service status:
 docker compose ps
 ```
 
-The API should show a healthy status. Neon database health is monitored from
+The frontend and API should be running. Neon database health is monitored from
 the Neon dashboard.
 
 ## 8. Verify the running API
@@ -197,6 +198,12 @@ Open the interactive API documentation at:
 http://localhost:8000/docs
 ```
 
+Open the task dashboard at:
+
+```text
+http://localhost:3000
+```
+
 ## 9. Inspect logs
 
 Show logs for all services:
@@ -209,6 +216,12 @@ Follow API logs:
 
 ```bash
 docker compose logs --follow api
+```
+
+Follow frontend logs:
+
+```bash
+docker compose logs --follow frontend
 ```
 
 ## 10. Stop the system
@@ -330,6 +343,7 @@ or base image, rebuild, and push again.
 - [ ] Docker image builds successfully.
 - [ ] Neon project is created and reachable.
 - [ ] API `/health` returns `{"status":"ok"}`.
+- [ ] React dashboard opens at `http://localhost:3000`.
 - [ ] A task can be created and listed.
 - [ ] Changes are pushed to GitHub.
 - [ ] GitHub Actions lint and test job passes.

@@ -1,10 +1,16 @@
 PYTHON ?= python3.12
 IMAGE ?= task-tracker-api
 
-.PHONY: install lint test build up down
+.PHONY: install frontend-install frontend-build lint test build up down
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
+
+frontend-install:
+	cd frontend && npm install
+
+frontend-build:
+	cd frontend && npm run build
 
 lint:
 	ruff check .

@@ -31,6 +31,7 @@ target after the image is available in GHCR.
 | --- | --- |
 | Language | Python 3.12 |
 | API | FastAPI + Uvicorn |
+| Frontend | React + Vite |
 | ORM | SQLAlchemy |
 | Database | Neon hosted PostgreSQL |
 | Testing | pytest + FastAPI TestClient |
@@ -54,8 +55,9 @@ Replace the example `DATABASE_URL` with the connection string from Neon. Keep
 `sslmode=require` enabled. The API container connects to Neon over the
 internet; no local database container is started.
 
-The API is available at <http://localhost:8000> and interactive Swagger docs
-are available at <http://localhost:8000/docs>.
+The React dashboard is available at <http://localhost:3000>. The API is
+available at <http://localhost:8000>, and interactive Swagger docs are
+available at <http://localhost:8000/docs>.
 
 Stop the services with:
 
@@ -77,12 +79,24 @@ source .venv/bin/activate
 make install
 ```
 
+For frontend-only development:
+
+```bash
+make frontend-install
+cd frontend
+npm run dev
+```
+
+The Vite development server uses `http://localhost:8000` as its API by
+default. Set `VITE_API_URL` if the API runs elsewhere.
+
 Available Make targets:
 
 ```bash
 make lint     # Run Ruff
 make test     # Run pytest
 make build    # Build the Docker image
+make frontend-build # Build the React production bundle
 make up       # Build and start Compose services
 make down     # Stop and remove Compose services
 ```

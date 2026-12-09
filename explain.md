@@ -64,6 +64,8 @@ only happen after a successful push to `main`.
 ```mermaid
 flowchart LR
     User[Developer or client] --> API[FastAPI container]
+    User --> Frontend[React frontend]
+    Frontend --> API
     API --> Neon[(Neon hosted PostgreSQL)]
 ```
 
@@ -77,6 +79,7 @@ container.
 | --- | --- |
 | Python 3.12 | Programming language |
 | FastAPI | Web API framework |
+| React + Vite | Interactive web frontend |
 | SQLAlchemy | Python database toolkit and ORM |
 | Neon PostgreSQL | Managed production database |
 | pytest | Automated testing |
@@ -107,8 +110,9 @@ fast, isolated, and easy to run in CI.
 
 ### 4. What does Docker Compose do?
 
-Docker Compose builds and runs the API container locally. It loads the Neon
-connection string from `.env` and passes it into the container.
+Docker Compose builds and runs the React frontend and API containers locally.
+It loads the Neon connection string from `.env` and passes it into the API
+container.
 
 ### 5. Why use a managed database?
 
