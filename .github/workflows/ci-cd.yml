@@ -79,7 +79,7 @@ jobs:
       - name: Scan image for critical vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ steps.image_name.outputs.name }}:${{ github.sha }}
+          image-ref: ${{ steps.image_name.outputs.name }}:sha-${{ github.sha }}
           format: table
           vuln-type: os,library
           severity: CRITICAL
